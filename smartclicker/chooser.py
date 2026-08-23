@@ -147,3 +147,47 @@ class ProfileChooser(ctk.CTkToplevel):
         except Exception:
             pass
         self.destroy()
+
+
+def choose_profile(names, preselect=None):
+    """弹出配置选择框，返回 (配置名 | None, 是否记住选择)。
+
+    用自己的临时 root，而不是挂在主窗口上。主窗口此时还没创建，
+    于是 wait_window 的嵌套事件循环不会跑在 CTk 的启动阶段里 ——
+    之前挂在主窗口上时，CTk.mainloop() 启动阶段的 update() 会提前触发
+    这个嵌套循环，导致主窗口卡在 withdrawn，取消时还会抛 TclError。
+    """
+    root = ctk.CTk()
+    root.withdraw()
+    try:
+        dialog = ProfileChooser(root, names, preselect)
+        root.wait_window(dialog)
+        return dialog.result, dialog.remember
+    finally:
+        try:
+            root.destroy()
+        except Exception:
+            pass
+
+
+def resolve_startup_profile():
+    """决定启动时该加载哪份配置。必须在创建主窗口之前调用。
+
+    返回配置名；None 表示用户关掉了选择框，调用方应当退出程序。
+    """
+    profiles.migrate_legacy_config()
+    settings = profiles.read_settings()
+    names = profiles.list_profiles()
+
+    if not names:                       # 首次运行，直接建一份默认配置
+        profiles.write_profile(profiles.DEFAULT_PROFILE_NAME, {})
+        return profiles.DEFAULT_PROFILE_NAME
+
+    last = settings.get("last_profile")
+    if not settings.get("ask_on_startup", True) and last in names:
+        return last                     # 勾过「不再询问」
+
+    name, remember = choose_profile(names, last if last in names else names[0])
+    if name and remember:
+        profiles.write_settings({"ask_on_startup": False})
+    return name

@@ -35,7 +35,15 @@ def main() -> int:
         return 1
 
     from smartclicker.app import App
-    App().mainloop()
+    from smartclicker.chooser import resolve_startup_profile
+
+    # 先定下用哪份配置再建主窗口。选择框有自己的临时 root，这样它的
+    # 嵌套事件循环不会跑进 CTk 的 mainloop 启动阶段（会让主窗口卡住）。
+    profile = resolve_startup_profile()
+    if profile is None:
+        return 0                      # 用户关掉了选择框
+
+    App(startup_profile=profile).mainloop()
     return 0
 
 

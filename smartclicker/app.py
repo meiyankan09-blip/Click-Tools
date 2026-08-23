@@ -15,7 +15,6 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 
 from . import profiles
-from .chooser import ProfileChooser
 from .config_io import decode_steps, encode_steps
 from .constants import (
     DEFAULT_COOLDOWN,
@@ -49,8 +48,8 @@ LABEL_WIDTH = 66   # 触发条件区左侧标签列宽，保证各行对齐
 
 class App(ctk.CTk):
 
-    def __init__(self, startup_profile=None):
-        """startup_profile 指定则跳过启动选择框，直接加载这份配置。"""
+    def __init__(self, startup_profile):
+        """startup_profile 由 chooser.resolve_startup_profile() 事先定好。"""
         super().__init__()
 
         self.title("智能按钮点击器")
@@ -65,6 +64,7 @@ class App(ctk.CTk):
         self._step_rows: list[StepRow] = []
         self._trigger_img_path: str | None = None
         self._current_profile: str | None = None
+        self._closing = False          # 关闭过程中不再让引擎回调碰控件
         # 截图完成后要把结果给谁：触发图片还是新步骤
         self._pending_capture = None   # None | "trigger" | "step"
 
@@ -76,42 +76,20 @@ class App(ctk.CTk):
 
     # ==================== 启动流程 ====================
 
-    def _startup_flow(self, forced):
-        """决定加载哪份配置。用户在选择框里直接关窗口就退出程序。"""
-        profiles.migrate_legacy_config()
+    def _startup_flow(self, name):
+        """加载指定配置并应用全局设置。
 
+        「选哪份配置」由 chooser.resolve_startup_profile() 在主窗口创建之前
+        决定 —— 把选择框放在这里会让它的嵌套事件循环跑进 CTk 的启动阶段。
+        """
         settings = profiles.read_settings()
         theme = settings.get("theme", "Dark")
         ctk.set_appearance_mode(theme)
         self._theme_btn.configure(text="深色" if theme == "Light" else "浅色")
 
-        name = forced or self._pick_startup_profile(settings)
-        if name is None:
-            self.after(0, self.destroy)
-            return
-
         self._refresh_profile_list()
         self._load_profile(name)
         self.after(500, self._init_ocr_async)
-
-    def _pick_startup_profile(self, settings):
-        """返回要加载的配置名；None 表示用户取消。"""
-        names = profiles.list_profiles()
-        if not names:
-            profiles.write_profile(profiles.DEFAULT_PROFILE_NAME, {})
-            return profiles.DEFAULT_PROFILE_NAME
-
-        last = settings.get("last_profile")
-        if not settings.get("ask_on_startup", True) and last in names:
-            return last
-
-        self.withdraw()
-        chooser = ProfileChooser(self, names, last if last in names else names[0])
-        self.wait_window(chooser)
-        self.deiconify()
-        if chooser.result and chooser.remember:
-            profiles.write_settings({"ask_on_startup": False})
-        return chooser.result
 
     def _set_window_icon(self):
         """标题栏与任务栏图标。"""
@@ -126,9 +104,17 @@ class App(ctk.CTk):
             pass
 
     def _wire_engine_callbacks(self):
-        """引擎跑在后台线程，回调一律经 after(0, ...) 弹回主线程。"""
+        """引擎跑在后台线程，回调一律经 after(0, ...) 弹回主线程。
+
+        窗口关闭时 destroy() 会停引擎，引擎又会回调 on_stopped —— 那时控件
+        已经销毁了。两处都挡一道 _closing，避免回调打在废弃控件上。
+        """
         def ui(fn):
-            return lambda *a, **kw: self.after(0, lambda: fn(*a, **kw))
+            def bounce(*a, **kw):
+                if self._closing:
+                    return
+                self.after(0, lambda: None if self._closing else fn(*a, **kw))
+            return bounce
 
         self.engine.on_status = ui(self._status)
         self.engine.on_triggered = ui(lambda r: self._log(f"触发：{r}"))
@@ -800,6 +786,7 @@ class App(ctk.CTk):
     # ==================== 退出 ====================
 
     def destroy(self):
+        self._closing = True
         self._save_config()
         self.engine.stop()
         super().destroy()
