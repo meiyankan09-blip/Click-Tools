@@ -6,7 +6,10 @@ from . import profiles
 from .constants import Size, Theme
 from .paths import resource_path
 
-ROW_HEIGHT = 30   # 一行配置的实测高度，用来算列表框该多高
+ROW_GAP = 4            # 每行的上下 pady 之和
+LIST_PADDING = 10      # 列表框自身的内边距余量
+MIN_LIST_HEIGHT = 56   # 一份配置时也别缩成一条缝
+MAX_LIST_HEIGHT = 240  # 配置再多也不让弹窗无限长高
 
 
 class ProfileChooser(ctk.CTkToplevel):
@@ -54,11 +57,11 @@ class ProfileChooser(ctk.CTkToplevel):
                      font=ctk.CTkFont(size=12),
                      text_color=Theme.MUTED_TEXT).pack(anchor="w", pady=(2, 10))
 
-        # 配置多了要能滚，少了别撑出一大片空白。
         # CTkScrollableFrame 的 height 只是建议值，内容一多它就自己长高，
         # 所以外面套一个关掉 propagate 的定高容器来真正卡住。
-        height = min(240, max(56, len(names) * ROW_HEIGHT))
-        holder = ctk.CTkFrame(root, fg_color="transparent", height=height)
+        # 高度不按「每行多少像素」估算 —— 那个值在不同 DPI 和字体下都不一样，
+        # 先把行建出来再问 Tk 要真实高度才准。
+        holder = ctk.CTkFrame(root, fg_color="transparent", height=MAX_LIST_HEIGHT)
         holder.pack(fill="x")
         holder.pack_propagate(False)
 
@@ -66,9 +69,11 @@ class ProfileChooser(ctk.CTkToplevel):
                                                fg_color=Theme.INSET, corner_radius=8)
         self._listbox.pack(fill="both", expand=True)
 
+        rows = []
         for name in names:
             row = ctk.CTkFrame(self._listbox, fg_color="transparent")
             row.pack(fill="x", pady=2, padx=4)
+            rows.append(row)
             ctk.CTkRadioButton(row, text=name, variable=self._var, value=name,
                                font=ctk.CTkFont(size=13),
                                radiobutton_width=18, radiobutton_height=18,
@@ -76,6 +81,10 @@ class ProfileChooser(ctk.CTkToplevel):
             ctk.CTkLabel(row, text=f"{profiles.step_count(name)} 个步骤",
                          font=ctk.CTkFont(size=11),
                          text_color=Theme.MUTED_TEXT).pack(side="right", padx=6)
+
+        self.update_idletasks()
+        needed = sum(r.winfo_reqheight() + ROW_GAP for r in rows) + LIST_PADDING
+        holder.configure(height=max(MIN_LIST_HEIGHT, min(MAX_LIST_HEIGHT, needed)))
 
         self._remember_var = ctk.BooleanVar(value=False)
         ctk.CTkCheckBox(root, text="下次直接用这个，不再询问",
