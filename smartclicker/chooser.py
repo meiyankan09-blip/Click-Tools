@@ -1,0 +1,140 @@
+"""启动时的配置选择框。"""
+
+import customtkinter as ctk
+
+from . import profiles
+from .constants import Size, Theme
+from .paths import resource_path
+
+ROW_HEIGHT = 30   # 一行配置的实测高度，用来算列表框该多高
+
+
+class ProfileChooser(ctk.CTkToplevel):
+    """模态窗口：选一份已有配置，或新建一份。
+
+    结束后读 result：配置名表示选好了，None 表示用户直接关掉窗口
+    （调用方据此退出程序）。remember 表示勾了「下次不再询问」。
+    """
+
+    def __init__(self, master, names, preselect=None):
+        super().__init__(master)
+        self.result = None
+        self.remember = False
+
+        self.title("选择配置")
+        self.resizable(False, False)
+        self.protocol("WM_DELETE_WINDOW", self._cancel)
+        try:
+            ico = resource_path("assets/icon.ico")
+            if ico.exists():
+                self.after(200, lambda: self.iconbitmap(str(ico)))
+        except Exception:
+            pass
+
+        self._var = ctk.StringVar(value=preselect or (names[0] if names else ""))
+        self._build(names)
+        self._center_on_screen()
+
+        # 必须先显示出来再 grab_set，否则窗口还没映射会抛 TclError
+        self.transient(master)
+        self.update_idletasks()
+        self.grab_set()
+        self.bind("<Escape>", lambda e: self._cancel())
+        self.bind("<Return>", lambda e: self._confirm())
+
+    # ==================== 构建 ====================
+
+    def _build(self, names):
+        root = ctk.CTkFrame(self, fg_color="transparent")
+        root.pack(fill="both", expand=True, padx=Size.PAD, pady=Size.PAD)
+
+        ctk.CTkLabel(root, text="选择配置",
+                     font=ctk.CTkFont(size=17, weight="bold")).pack(anchor="w")
+        ctk.CTkLabel(root, text="每份配置是一套独立的触发条件和点击序列",
+                     font=ctk.CTkFont(size=12),
+                     text_color=Theme.MUTED_TEXT).pack(anchor="w", pady=(2, 10))
+
+        # 配置多了要能滚，少了别撑出一大片空白。
+        # CTkScrollableFrame 的 height 只是建议值，内容一多它就自己长高，
+        # 所以外面套一个关掉 propagate 的定高容器来真正卡住。
+        height = min(240, max(56, len(names) * ROW_HEIGHT))
+        holder = ctk.CTkFrame(root, fg_color="transparent", height=height)
+        holder.pack(fill="x")
+        holder.pack_propagate(False)
+
+        self._listbox = ctk.CTkScrollableFrame(holder, width=360,
+                                               fg_color=Theme.INSET, corner_radius=8)
+        self._listbox.pack(fill="both", expand=True)
+
+        for name in names:
+            row = ctk.CTkFrame(self._listbox, fg_color="transparent")
+            row.pack(fill="x", pady=2, padx=4)
+            ctk.CTkRadioButton(row, text=name, variable=self._var, value=name,
+                               font=ctk.CTkFont(size=13),
+                               radiobutton_width=18, radiobutton_height=18,
+                               command=self._confirm_if_double).pack(side="left")
+            ctk.CTkLabel(row, text=f"{profiles.step_count(name)} 个步骤",
+                         font=ctk.CTkFont(size=11),
+                         text_color=Theme.MUTED_TEXT).pack(side="right", padx=6)
+
+        self._remember_var = ctk.BooleanVar(value=False)
+        ctk.CTkCheckBox(root, text="下次直接用这个，不再询问",
+                        variable=self._remember_var, font=ctk.CTkFont(size=12),
+                        checkbox_width=18, checkbox_height=18).pack(anchor="w",
+                                                                    pady=(12, 0))
+
+        buttons = ctk.CTkFrame(root, fg_color="transparent")
+        buttons.pack(fill="x", pady=(14, 0))
+        ctk.CTkButton(buttons, text="使用选中", width=100, height=34,
+                      font=ctk.CTkFont(size=13, weight="bold"),
+                      command=self._confirm).pack(side="right")
+        ctk.CTkButton(buttons, text="＋ 新建配置", width=104, height=34,
+                      font=ctk.CTkFont(size=13), fg_color="transparent",
+                      border_width=1, border_color=Theme.BORDER,
+                      text_color=Theme.BODY_TEXT, hover_color=Theme.SUBTLE_HOVER,
+                      command=self._create).pack(side="left")
+
+    def _center_on_screen(self):
+        self.update_idletasks()
+        w, h = self.winfo_reqwidth(), self.winfo_reqheight()
+        x = (self.winfo_screenwidth() - w) // 2
+        y = (self.winfo_screenheight() - h) // 3
+        self.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+    # ==================== 交互 ====================
+
+    def _confirm_if_double(self):
+        pass   # 单击只选中；确认统一走「使用选中」按钮或回车
+
+    def _confirm(self):
+        name = self._var.get()
+        if not name:
+            return
+        self.result = name
+        self.remember = bool(self._remember_var.get())
+        self._close()
+
+    def _create(self):
+        dialog = ctk.CTkInputDialog(title="新建配置", text="给新配置起个名字：")
+        raw = dialog.get_input()
+        if raw is None:
+            return                     # 用户取消
+        name = profiles.sanitize_name(raw)
+        if not name:
+            return
+        name = profiles.unique_name(name)
+        profiles.write_profile(name, {})
+        self.result = name
+        self.remember = bool(self._remember_var.get())
+        self._close()
+
+    def _cancel(self):
+        self.result = None
+        self._close()
+
+    def _close(self):
+        try:
+            self.grab_release()
+        except Exception:
+            pass
+        self.destroy()

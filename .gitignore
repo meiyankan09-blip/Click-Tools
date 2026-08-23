@@ -1,0 +1,35 @@
+# ---- 打包产物 ----
+# _internal/ 有 700MB+（torch、cv2），exe 也有 54MB，
+# 都远超 GitHub 的文件体积限制。可执行版本请走 Releases 发布。
+_internal/
+build/
+dist/
+*.exe
+*.spec.bak
+
+# ---- Python ----
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+env/
+
+# ---- 用户运行时数据（每个人的都不一样，不该进仓库）----
+configs/
+settings.json
+config.json
+screenshots/
+
+# ---- 本地杂项 ----
+_backup/
+.reasonix/
+reasonix.toml
+*.log
+
+# ---- 编辑器 / 系统 ----
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini
