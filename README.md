@@ -93,4 +93,4 @@ smartclicker/
 
 ## 许可
 
-MIT
+[MIT](LICENSE)
