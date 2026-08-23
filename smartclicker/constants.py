@@ -143,8 +143,13 @@ class Size:
     GAP = 8           # 卡片之间、行之间
     INNER = 10        # 卡片内边距
     LOG_HEIGHT = 104
-    GALLERY_HEIGHT = 38   # 内层画布高度，外面还会加上横向滚动条
+    GALLERY_HEIGHT = 62   # 内层画布高度，要装得下缩略图；外面还会加横向滚动条
     STEP_LIST_MIN = 120   # 步骤列表的兜底高度，别被截图库挤没
+
+    # 缩略图的外接框，图片按比例缩到框内（只缩不放）
+    GALLERY_THUMB = (152, 40)   # 截图库条目
+    ROW_THUMB = (104, 22)       # 动作行、触发图片行的行内小图
+    PREVIEW_MAX = (460, 320)    # 悬停预览的上限
 
 
 # 运行所需的第三方依赖：(import 名, pip 包名)

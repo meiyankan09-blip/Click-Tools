@@ -37,7 +37,9 @@ from .models import Step
 from .paths import (SCREENSHOTS_DIR, list_screenshots, resource_path,
                     to_absolute, to_relative)
 from .screenshot import ScreenshotTool
-from .widgets import StepRow, elide, read_float, set_widget_state
+from . import thumbs
+from .widgets import (HoverPreview, StepRow, elide, read_float,
+                      set_widget_state)
 
 ctk.set_appearance_mode("dark")
 ctk.set_default_color_theme("blue")
@@ -194,9 +196,11 @@ class App(ctk.CTk):
                                                        self._capture_trigger, width=48)
         self._trigger_capture_btn.pack(side="left", padx=(4, 8))
         self._trigger_img_label = ctk.CTkLabel(self._img_row, text="未选择", anchor="w",
+                                               compound="left",
                                                font=ctk.CTkFont(size=12),
                                                text_color=Theme.MUTED_TEXT)
         self._trigger_img_label.pack(side="left", padx=(0, 14))
+        HoverPreview(self._trigger_img_label, lambda: self._trigger_img_path)
         ctk.CTkLabel(self._img_row, text="精度", font=ctk.CTkFont(size=12),
                      text_color=Theme.MUTED_TEXT).pack(side="left", padx=(0, 4))
         self._trigger_img_conf_entry = ctk.CTkEntry(self._img_row, width=54, height=28)
@@ -542,7 +546,9 @@ class App(ctk.CTk):
 
     def _set_trigger_image(self, path):
         self._trigger_img_path = path
-        self._trigger_img_label.configure(text=elide(Path(path).name, 26))
+        thumb = thumbs.load(path, Size.ROW_THUMB)
+        self._trigger_img_label.configure(image=thumb or "",
+                                          text=" " + elide(Path(path).name, 20))
 
     def _capture_trigger(self):
         self._begin_capture("trigger")
@@ -573,24 +579,35 @@ class App(ctk.CTk):
     # ==================== 截图库 ====================
 
     def _refresh_ss_list(self):
+        """截图库渲染成缩略图。
+
+        以前只显示 btn_20260816_200342.png 这样的文件名，根本没法判断
+        是哪张图；现在直接看图，悬停还能看接近原尺寸的大图。
+        """
         for w in self._ss_container.winfo_children():
             w.destroy()
 
         files = list_screenshots()
         if not files:
-            ctk.CTkLabel(self._ss_container, text="暂无截图",
+            ctk.CTkLabel(self._ss_container, text="暂无截图，用「截取按钮」框选一块屏幕",
                          font=ctk.CTkFont(size=11),
                          text_color=Theme.MUTED_TEXT).pack(side="left", padx=10)
             return
 
         for f in files:
-            label = elide(f.name, 20)
-            ctk.CTkButton(self._ss_container, text=label, height=26,
-                          width=len(label) * 7 + 16, font=ctk.CTkFont(size=11),
-                          fg_color=Theme.ROW, hover_color=Theme.ROW_HOVER,
-                          text_color=("gray20", "gray85"),
-                          command=lambda p=str(f): self._add_step(Step(image_path=p))
-                          ).pack(side="left", padx=3, pady=3)
+            thumb = thumbs.load(f, Size.GALLERY_THUMB)
+            # 格子宽度跟着缩略图走：方形小图不该和长条按钮占一样宽，
+            # 否则一屏塞不下几张，而且看着全是空白
+            width = (thumb.cget("size")[0] + 12) if thumb else 96
+            cell = ctk.CTkButton(
+                self._ss_container, image=thumb or "",
+                text="" if thumb else elide(f.name, 14),
+                width=width, height=Size.GALLERY_THUMB[1] + 8,
+                font=ctk.CTkFont(size=10), fg_color=Theme.ROW,
+                hover_color=Theme.ROW_HOVER, text_color=Theme.BODY_TEXT,
+                command=lambda p=str(f): self._add_step(Step(image_path=p)))
+            cell.pack(side="left", padx=3, pady=3)
+            HoverPreview(cell, lambda p=str(f): p)
 
     def _images_in_use(self) -> set:
         """所有配置引用的图片，外加界面上当前这份（可能还没保存）。"""
@@ -763,7 +780,7 @@ class App(ctk.CTk):
             self._set_trigger_image(trigger_img)
         else:
             self._trigger_img_path = None
-            self._trigger_img_label.configure(text="未选择")
+            self._trigger_img_label.configure(image="", text="未选择")
 
         self._set_entry(self._trigger_img_conf_entry,
                         config.get("trigger_image_conf", DEFAULT_TRIGGER_CONF_TEXT))

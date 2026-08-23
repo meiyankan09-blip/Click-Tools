@@ -6,11 +6,14 @@
     输入文本 / 按键        → 主字段是输入框，下层只有前等/后等
 """
 
+import tkinter as tk
 from pathlib import Path
 
 import customtkinter as ctk
 
+from . import thumbs
 from .constants import (
+    Size,
     ACTION_LABEL_TO_ACTION,
     ACTION_LABELS,
     ACTION_PLACEHOLDER,
@@ -103,10 +106,12 @@ class StepRow:
         # 主字段两个，同一位置按动作类型换
         self._main_slot = top
         self.img_btn = ctk.CTkButton(
-            top, text=self._button_text(step.image_path), anchor="w", height=28,
+            top, text="", anchor="w", height=28, compound="left",
             font=ctk.CTkFont(size=12), fg_color="transparent",
             hover_color=Theme.ROW_HOVER, border_width=1, border_color=Theme.BORDER,
             text_color=Theme.BODY_TEXT, command=lambda: on_pick_image(self))
+        self._render_image_button()
+        HoverPreview(self.img_btn, lambda: self.image_path)
         self.value_entry = ctk.CTkEntry(top, height=28, font=ctk.CTkFont(size=12))
         if step.value:
             self.value_entry.insert(0, step.value)
@@ -173,6 +178,12 @@ class StepRow:
     def _button_text(image_path):
         return elide(Path(image_path).name) if image_path else "点击选择按钮图片…"
 
+    def _render_image_button(self):
+        """按钮上同时放缩略图和文件名 —— 只有名字的话根本认不出是哪张图。"""
+        thumb = thumbs.load(self.image_path, Size.ROW_THUMB) if self.image_path else None
+        self.img_btn.configure(image=thumb or "",
+                               text=" " + self._button_text(self.image_path))
+
     def to_step(self) -> Step:
         values = {attr: read_float(self.entries[attr], default)
                   for attr, _label, default, _img in NUMERIC_FIELDS}
@@ -184,7 +195,7 @@ class StepRow:
 
     def set_image(self, path):
         self.image_path = path
-        self.img_btn.configure(text=self._button_text(path))
+        self._render_image_button()
 
     def set_index(self, i, total):
         """更新序号，并让首行的 ↑ / 末行的 ↓ 失效。"""
@@ -200,3 +211,116 @@ class StepRow:
 
     def destroy(self):
         self.frame.destroy()
+
+
+def bind_deep(widget, event, handler):
+    """把事件绑到控件本身以及它所有子控件上。
+
+    CTkButton 内部有 canvas 和 label 铺满整个按钮，鼠标移进去时外层
+    只收到 <Leave>。只绑外层的话悬停事件根本收不到。
+    """
+    widget.bind(event, handler, add="+")
+    for child in widget.winfo_children():
+        bind_deep(child, event, handler)
+
+
+class HoverPreview:
+    """鼠标停在控件上时，在它下方弹出图片的大图预览。
+
+    截图库里多是很窄的按钮裁剪，缩略图只够区分「是哪一张」，
+    要确认细节还得看接近原尺寸的图。
+
+    弹窗用原生 tk.Toplevel 而不是 CTkToplevel —— 后者带一套标题栏配色逻辑，
+    会和 overrideredirect 打架。
+    """
+
+    SHOW_DELAY_MS = 320
+    HIDE_DELAY_MS = 90     # 在按钮内部的子控件之间移动会连发 Leave/Enter，去抖
+
+    def __init__(self, widget, get_path):
+        self._widget = widget
+        self._get_path = get_path
+        self._popup = None
+        self._show_timer = None
+        self._hide_timer = None
+        widget._hover_preview = self      # 留个引用，方便调试和测试时拿到
+        bind_deep(widget, "<Enter>", self._on_enter)
+        bind_deep(widget, "<Leave>", self._on_leave)
+        bind_deep(widget, "<Button-1>", self._on_click)
+        widget.bind("<Destroy>", lambda e: self.hide(), add="+")
+
+    # ==================== 事件 ====================
+
+    def _on_enter(self, _event=None):
+        self._cancel(self._hide_timer); self._hide_timer = None
+        if self._popup is not None or self._show_timer is not None:
+            return
+        self._show_timer = self._after(self.SHOW_DELAY_MS, self._show)
+
+    def _on_leave(self, _event=None):
+        self._cancel(self._show_timer); self._show_timer = None
+        self._cancel(self._hide_timer)
+        self._hide_timer = self._after(self.HIDE_DELAY_MS, self.hide)
+
+    def _on_click(self, _event=None):
+        self.hide()
+
+    def _after(self, ms, fn):
+        try:
+            return self._widget.after(ms, fn)
+        except Exception:
+            return None
+
+    def _cancel(self, timer):
+        if timer is not None:
+            try:
+                self._widget.after_cancel(timer)
+            except Exception:
+                pass
+
+    # ==================== 显示 ====================
+
+    def _show(self):
+        self._show_timer = None
+        path = self._get_path()
+        if not path or not Path(path).exists():
+            return
+        image = thumbs.load(path, Size.PREVIEW_MAX)
+        if image is None:
+            return
+
+        self._popup = tk.Toplevel(self._widget)
+        self._popup.overrideredirect(True)
+        self._popup.attributes("-topmost", True)
+
+        card = ctk.CTkFrame(self._popup, fg_color=Theme.CARD, corner_radius=6,
+                            border_width=1, border_color=Theme.BORDER)
+        card.pack()
+        ctk.CTkLabel(card, image=image, text="").pack(padx=8, pady=(8, 4))
+
+        size = thumbs.natural_size(path)
+        caption = Path(path).name + (f"   {size[0]}×{size[1]}" if size else "")
+        ctk.CTkLabel(card, text=caption, font=ctk.CTkFont(size=11),
+                     text_color=Theme.MUTED_TEXT).pack(padx=8, pady=(0, 8))
+
+        self._popup.update_idletasks()
+        x = self._widget.winfo_rootx()
+        y = self._widget.winfo_rooty() + self._widget.winfo_height() + 6
+        # 别掉到屏幕外
+        x = min(x, self._popup.winfo_screenwidth() - self._popup.winfo_reqwidth() - 8)
+        y = min(y, self._popup.winfo_screenheight() - self._popup.winfo_reqheight() - 8)
+        self._popup.geometry(f"+{max(0, x)}+{max(0, y)}")
+
+    def hide(self, _event=None):
+        self._cancel(self._show_timer); self._show_timer = None
+        self._cancel(self._hide_timer); self._hide_timer = None
+        if self._popup is not None:
+            try:
+                self._popup.destroy()
+            except Exception:
+                pass
+            self._popup = None
+
+    @property
+    def visible(self):
+        return self._popup is not None
