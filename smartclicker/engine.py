@@ -107,7 +107,8 @@ class MonitorEngine:
         self.on_status = lambda msg: None
         self.on_triggered = lambda reason: None
         self.on_step_start = lambda i, s: None
-        self.on_step_done = lambda i, s, ok=True: None
+        # reason 只在失败时有值，界面靠它把「没找到」和「不敢点」区分开写进日志
+        self.on_step_done = lambda i, s, ok=True, reason="": None
         self.on_sequence_done = lambda: None
         self.on_stopped = lambda: None
 
@@ -327,16 +328,20 @@ class MonitorEngine:
             if not self._running:
                 return
 
-            ok = self._run_step(i, step)
-            self.on_step_done(i, step, ok)
+            ok, reason = self._run_step(i, step)
+            self.on_step_done(i, step, ok, reason)
 
             if step.wait_after > 0:
                 time.sleep(step.wait_after)
 
         self.on_status("序列执行完毕")
 
-    def _run_step(self, i, step) -> bool:
-        """执行一个步骤，返回是否成功。"""
+    def _run_step(self, i, step):
+        """执行一个步骤，返回 (是否成功, 失败原因)。
+
+        原因要一路带回界面写进日志 —— 「屏幕上没有这张图」和「有一堆长得
+        一样的、不敢点」是完全不同的问题，只写「超时未找到」会让人白排查。
+        """
         label = ACTION_TO_LABEL.get(step.action, step.action)
         n = i + 1
         try:
@@ -345,29 +350,31 @@ class MonitorEngine:
             if step.action == ACTION_TEXT:
                 keys.type_text(step.value)
                 self.on_status(f"步骤 {n}：已输入 {len(step.value)} 个字符")
-                return True
+                return True, ""
             if step.action == ACTION_KEY:
                 keys.send_keys(step.value)
                 self.on_status(f"步骤 {n}：已按下 {step.value}")
-                return True
-            self.on_status(f"步骤 {n}：未知动作 {step.action}")
-            return False
+                return True, ""
+            reason = f"未知动作 {step.action}"
+            self.on_status(f"步骤 {n}：{reason}")
+            return False, reason
         except Exception as e:
+            reason = f"{label}出错：{e}"
             self.on_status(f"步骤 {n}（{label}）出错：{e}")
-            return False
+            return False, reason
 
-    def _run_mouse_step(self, n, step, label) -> bool:
+    def _run_mouse_step(self, n, step, label):
         loc, reason = self._wait_for_image(step.image_path, step.confidence,
                                            step.timeout)
         if loc is None:
             self.on_status(f"步骤 {n}：{reason}")
-            return False
+            return False, reason
         button, clicks = MOUSE_BUTTONS[step.action]
         cx = loc.left + loc.width // 2
         cy = loc.top + loc.height // 2
         click_at(cx + step.offset_x, cy + step.offset_y, button=button, clicks=clicks)
         self.on_status(f"步骤 {n}：已{label}")
-        return True
+        return True, ""
 
     def _wait_for_image(self, path, conf, timeout):
         """轮询等待目标图片出现。

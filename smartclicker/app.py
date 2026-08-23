@@ -125,8 +125,8 @@ class App(ctk.CTk):
         self.engine.on_triggered = ui(lambda r: self._log(f"触发：{r}"))
         self.engine.on_step_start = ui(lambda i, s: self._log(f"步骤 {i + 1} 开始"))
         self.engine.on_step_done = ui(
-            lambda i, s, ok=True: self._log(
-                f"步骤 {i + 1} {'完成' if ok else '超时未找到'}"))
+            lambda i, s, ok=True, reason="": self._log(
+                f"步骤 {i + 1} 完成" if ok else f"步骤 {i + 1} 失败：{reason or '未找到目标'}"))
         self.engine.on_sequence_done = ui(lambda: self._log("序列执行完毕，继续监控…"))
         self.engine.on_stopped = ui(self._on_stopped)
 
