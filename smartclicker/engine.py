@@ -7,6 +7,7 @@ from pathlib import Path
 from . import keys
 from .constants import (
     ACTION_KEY,
+    AMBIGUITY_MARGIN,
     ACTION_TEXT,
     ACTION_TO_LABEL,
     DEFAULT_COOLDOWN,
@@ -26,7 +27,8 @@ from .constants import (
     STOP_HOTKEY,
     TEMPLATE_POLL_INTERVAL,
 )
-from .vision import OcrEngine, capture_screen, click_at, imread_unicode, match_template
+from .vision import (OcrEngine, capture_screen, click_at, count_matches,
+                     imread_unicode, match_template)
 
 
 def validate_config(trigger_mode, keywords, trigger_image, steps):
@@ -271,12 +273,25 @@ class MonitorEngine:
                 self.on_status(f"无法读取触发图片：{self.trigger_image}")
                 return False
             screen = capture_screen(self.scan_region)
-            loc, score = match_template(screen, needle, self.trigger_image_conf)
-            self._last_trigger_score = score
-            return loc is not None
+            m = match_template(screen, needle, self.trigger_image_conf)
+            self._last_trigger_score = m.score
+            if m.box is None:
+                return False
+            if self._is_ambiguous(m, self.trigger_image_conf):
+                self.on_status(
+                    f"触发图片在屏幕上有多处相似（最佳 {m.score:.1%}，"
+                    f"次佳 {m.runner_up:.1%}），不可信，已忽略")
+                return False
+            return True
         except Exception:
             self._last_trigger_score = 0.0
             return False
+
+    @staticmethod
+    def _is_ambiguous(match, confidence) -> bool:
+        """次佳也过了阈值、且和最佳几乎一样高 —— 说明模板认不出唯一目标。"""
+        return (match.runner_up >= confidence
+                and match.score - match.runner_up < AMBIGUITY_MARGIN)
 
     def _ocr_screen(self) -> list:
         if not self._ocr.ready:
@@ -342,9 +357,10 @@ class MonitorEngine:
             return False
 
     def _run_mouse_step(self, n, step, label) -> bool:
-        loc = self._wait_for_image(step.image_path, step.confidence, step.timeout)
-        if not loc:
-            self.on_status(f"步骤 {n}：超时未找到目标图片")
+        loc, reason = self._wait_for_image(step.image_path, step.confidence,
+                                           step.timeout)
+        if loc is None:
+            self.on_status(f"步骤 {n}：{reason}")
             return False
         button, clicks = MOUSE_BUTTONS[step.action]
         cx = loc.left + loc.width // 2
@@ -354,19 +370,38 @@ class MonitorEngine:
         return True
 
     def _wait_for_image(self, path, conf, timeout):
-        """轮询等待目标图片出现，返回 Box 或 None。"""
+        """轮询等待目标图片出现。
+
+        返回 (Box | None, 失败原因)。原因用来区分「屏幕上没有」和
+        「有一堆长得一样的、不敢点」—— 后者是模板本身的问题，
+        提示语得说清楚，否则用户只会看到「超时未找到」一头雾水。
+        """
         needle = imread_unicode(path)
         if needle is None:
-            self.on_status(f"步骤图片无法读取：{path}")
-            return None
+            return None, f"图片无法读取：{path}"
 
+        saw_ambiguous = None
         deadline = time.time() + timeout
         while self._running and time.time() < deadline:
             try:
-                loc, _ = match_template(capture_screen(self.scan_region), needle, conf)
-                if loc is not None:
-                    return loc
+                screen = capture_screen(self.scan_region)
+                m = match_template(screen, needle, conf)
+                if m.box is not None:
+                    if not self._is_ambiguous(m, conf):
+                        return m.box, ""
+                    saw_ambiguous = (screen, m)
             except Exception:
                 pass
             time.sleep(TEMPLATE_POLL_INTERVAL)
-        return None
+
+        if saw_ambiguous is not None:
+            screen, m = saw_ambiguous
+            try:
+                n = count_matches(screen, needle, conf)
+            except Exception:
+                n = 0
+            where = f"屏幕上有 {n} 处" if n > 1 else "屏幕上有多处"
+            return None, (f"这张图特征太少，{where}长得一样"
+                          f"（最佳 {m.score:.1%}，次佳 {m.runner_up:.1%}），"
+                          "不敢点。建议重新截图时把周围多框一点，再用偏移对准目标")
+        return None, "超时未找到"

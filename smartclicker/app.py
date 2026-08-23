@@ -21,6 +21,7 @@ from .constants import (
     DEFAULT_MODE_LABEL,
     DEFAULT_OCR_SCALE,
     DEFAULT_SCAN_INTERVAL,
+    DEFAULT_STEP_CONF,
     DEFAULT_TRIGGER_CONF,
     DEFAULT_TRIGGER_CONF_TEXT,
     KEEP_SCREENSHOTS,
@@ -33,6 +34,8 @@ from .constants import (
     Theme,
 )
 from .engine import MonitorEngine, validate_config
+from .vision import (capture_screen, count_matches, imread_unicode,
+                     match_template)
 from .models import Step
 from .paths import (SCREENSHOTS_DIR, list_screenshots, resource_path,
                     to_absolute, to_relative)
@@ -562,7 +565,33 @@ class App(ctk.CTk):
         self.iconify()
         self.after(400, self.screenshot_tool.open)
 
+    def _ambiguity_warning(self, path):
+        """刚截的图在当前屏幕上有多少处相似？多于一处就该提醒。
+
+        趁主窗口还没恢复的时候查 —— 这时屏幕就是用户刚才截图时看到的样子，
+        判断才准。等跑起来点错了才发现就太晚了。
+        """
+        try:
+            needle = imread_unicode(path)
+            if needle is None:
+                return None
+            screen = capture_screen()
+            m = match_template(screen, needle, DEFAULT_STEP_CONF)
+            if m.box is None or m.runner_up < DEFAULT_STEP_CONF:
+                return None
+            n = count_matches(screen, needle, DEFAULT_STEP_CONF)
+            if n <= 1:
+                return None
+            return (f"这块区域在当前屏幕上有 {n} 处长得一样"
+                    f"（最佳 {m.score:.1%}，次佳 {m.runner_up:.1%}）。\n\n"
+                    "运行时会认不出该点哪一个，程序会拒绝点击。\n"
+                    "建议重新截图时把周围多框一点让它更独特，"
+                    "再用「偏移」把落点挪回目标上。")
+        except Exception:
+            return None
+
     def _on_ss_saved(self, path):
+        warning = self._ambiguity_warning(path)
         self.deiconify()
         self._refresh_ss_list()
         target, self._pending_capture = self._pending_capture, None
@@ -570,6 +599,8 @@ class App(ctk.CTk):
             self._set_trigger_image(path)
         elif target == "step":
             self._add_step(Step(image_path=path))
+        if warning:
+            messagebox.showwarning("这张图容易认错", warning)
 
     def _on_ss_cancel(self):
         """截图被 ESC 取消或框选区域太小时：恢复窗口并清除待处理标记"""

@@ -34,6 +34,11 @@ NUMERIC_FIELDS = (
     ("wait_after", "后等", DEFAULT_WAIT_AFTER, False),
     ("timeout", "超时", DEFAULT_TIMEOUT, True),
     ("confidence", "精度", DEFAULT_STEP_CONF, True),
+    # 偏移：点击落点相对匹配区域中心的像素偏移。
+    # 特征太少的按钮（比如最小化那根横线）没法单独匹配，只能连周围一起截，
+    # 再靠偏移把落点挪回真正要点的地方 —— 这两个字段以前只能手改配置文件。
+    ("offset_x", "偏移X", 0, True),
+    ("offset_y", "偏移Y", 0, True),
 )
 
 MAX_NAME_CHARS = 26   # 文件名超过这个长度就从头部省略
@@ -67,9 +72,6 @@ class StepRow:
 
     def __init__(self, parent, step: Step, on_pick_image, on_delete, on_move):
         self.image_path = step.image_path
-        # 偏移目前只能改配置文件，界面上没有入口，原样保留
-        self.offset_x = step.offset_x
-        self.offset_y = step.offset_y
 
         self.frame = ctk.CTkFrame(parent, fg_color=Theme.ROW, corner_radius=8)
         self.frame.pack(fill="x", pady=3, padx=3)
@@ -138,7 +140,7 @@ class StepRow:
         for attr, label, _default, image_only in NUMERIC_FIELDS:
             lbl = ctk.CTkLabel(self._fields_line, text=label,
                                font=ctk.CTkFont(size=11), text_color=Theme.MUTED_TEXT)
-            entry = ctk.CTkEntry(self._fields_line, width=54, height=26,
+            entry = ctk.CTkEntry(self._fields_line, width=46, height=26,
                                  font=ctk.CTkFont(size=12))
             entry.insert(0, str(getattr(step, attr)))
             self.entries[attr] = entry
@@ -169,7 +171,7 @@ class StepRow:
         for lbl, entry, image_only in self._field_widgets:
             if image_only and not needs_image:
                 continue
-            lbl.pack(side="left", padx=(8, 4))
+            lbl.pack(side="left", padx=(7, 3))
             entry.pack(side="left")
 
     # ==================== 读写 ====================
@@ -185,12 +187,13 @@ class StepRow:
                                text=" " + self._button_text(self.image_path))
 
     def to_step(self) -> Step:
-        values = {attr: read_float(self.entries[attr], default)
-                  for attr, _label, default, _img in NUMERIC_FIELDS}
+        values = {}
+        for attr, _label, default, _img in NUMERIC_FIELDS:
+            raw = read_float(self.entries[attr], default)
+            values[attr] = int(raw) if attr.startswith("offset") else raw
         return Step(action=self.action,
                     image_path=self.image_path,
                     value=self.value_entry.get(),
-                    offset_x=self.offset_x, offset_y=self.offset_y,
                     **values)
 
     def set_image(self, path):

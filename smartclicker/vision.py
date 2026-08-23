@@ -17,6 +17,10 @@ from .constants import DOUBLE_CLICK_INTERVAL, OCR_LANGS
 # 与 pyautogui 的 Box 保持同样的字段名，调用方按 loc[0..3] 取值也成立
 Box = namedtuple("Box", ["left", "top", "width", "height"])
 
+# score 是最佳匹配分数，runner_up 是屏幕上第二像的地方的分数。
+# 两者差得太近说明模板不够独特，这次匹配不可信。
+Match = namedtuple("Match", ["box", "score", "runner_up"])
+
 
 def imread_unicode(path):
     """读取图片为灰度图。
@@ -46,23 +50,61 @@ def click_at(x, y, button="left", clicks=1):
                     interval=DOUBLE_CLICK_INTERVAL if clicks > 1 else 0.0)
 
 
-def match_template(screen_img, needle_gray, confidence):
+def _suppress(result, loc, shape):
+    """把某个峰值的邻域抹掉，好去找下一个不重叠的峰值。"""
+    h, w = shape[:2]
+    y0, x0 = max(0, loc[1] - h // 2), max(0, loc[0] - w // 2)
+    result[y0:loc[1] + h // 2, x0:loc[0] + w // 2] = -1
+
+
+def match_template(screen_img, needle_gray, confidence) -> Match:
     """在屏幕截图里做灰度模板匹配。
 
-    返回 (Box | None, 最佳匹配分数)。命中与否都返回分数，界面上
-    「最佳匹配 62%，阈值 80%」这类提示需要它。
+    除了最佳匹配，还要返回「次佳分数」—— 也就是屏幕上第二像的地方有多像。
+    特征太少的模板（比如最小化按钮那种一根横线）在屏幕上会有几十处同样
+    像它的位置，最佳和次佳只差 0.0001，此时点谁纯属随机。调用方靠这个
+    分数差判断该不该信这次匹配。
+
+    多算一次 minMaxLoc 只增加约 2% 耗时，可以忽略。
     """
     screen_gray = cv2.cvtColor(np.array(screen_img), cv2.COLOR_RGB2GRAY)
     if (needle_gray.shape[0] > screen_gray.shape[0]
             or needle_gray.shape[1] > screen_gray.shape[1]):
-        return None, 0.0
+        return Match(None, 0.0, 0.0)
 
     result = cv2.matchTemplate(screen_gray, needle_gray, cv2.TM_CCOEFF_NORMED)
-    _, max_val, _, max_loc = cv2.minMaxLoc(result)
-    if max_val >= confidence:
-        h, w = needle_gray.shape
-        return Box(max_loc[0], max_loc[1], w, h), max_val
-    return None, max_val
+    _, best, _, loc = cv2.minMaxLoc(result)
+
+    _suppress(result, loc, needle_gray.shape)
+    _, runner_up, _, _ = cv2.minMaxLoc(result)
+
+    if best < confidence:
+        return Match(None, best, max(0.0, runner_up))
+
+    h, w = needle_gray.shape
+    return Match(Box(loc[0], loc[1], w, h), best, max(0.0, runner_up))
+
+
+def count_matches(screen_img, needle_gray, confidence, limit=30) -> int:
+    """数一数屏幕上有多少处能匹配上（重叠的算一处）。
+
+    只在需要给用户解释「这张图有多容易认错」时才调用 —— 它要反复扫描
+    整张结果图，比单次匹配慢得多。
+    """
+    screen_gray = cv2.cvtColor(np.array(screen_img), cv2.COLOR_RGB2GRAY)
+    if (needle_gray.shape[0] > screen_gray.shape[0]
+            or needle_gray.shape[1] > screen_gray.shape[1]):
+        return 0
+
+    result = cv2.matchTemplate(screen_gray, needle_gray, cv2.TM_CCOEFF_NORMED)
+    found = 0
+    while found < limit:
+        _, best, _, loc = cv2.minMaxLoc(result)
+        if best < confidence:
+            break
+        found += 1
+        _suppress(result, loc, needle_gray.shape)
+    return found
 
 
 class OcrEngine:

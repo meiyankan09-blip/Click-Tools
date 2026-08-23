@@ -99,6 +99,11 @@ MIN_SCAN_INTERVAL = 0.1   # 再小主循环就空转烧 CPU
 STOP_HOTKEY = "f2"
 OCR_LANGS = ["ch_sim", "en"]
 TEMPLATE_POLL_INTERVAL = 0.3   # 等待步骤图片出现时的轮询间隔（秒）
+
+# 最佳与次佳匹配分数差小于这个值时，认为模板不够独特、这次匹配不可信。
+# 实测「最小化按钮」那种一根横线的模板，屏幕上有二十多处同样像它的位置，
+# 最佳 0.9166、次佳 0.9165 —— 点谁纯属随机。宁可不点也不要点错。
+AMBIGUITY_MARGIN = 0.02
 KEEP_SCREENSHOTS = 3           # 「清理截图」保留的最新张数
 MIN_CAPTURE_SIZE = 5           # 框选区域的最小边长（像素）
 
